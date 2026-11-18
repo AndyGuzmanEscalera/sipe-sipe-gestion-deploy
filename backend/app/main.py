@@ -8,9 +8,10 @@ from typing import Annotated
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, selectinload
 from starlette.responses import StreamingResponse
 
 from app.auth import auth_response, create_access_token, ensure_permission, get_current_user, login_user, refresh_user, revoke_from_request, user_response, require_permission, set_refresh_cookie, clear_refresh_cookie
@@ -20,7 +21,7 @@ from app.core.database import get_db
 from app.core.error_middleware import SafeErrorMiddleware
 from app.core.security import clear_refresh_cookie, set_refresh_cookie
 from app.core.storage import get_storage_service
-from app.models import Authority, GacetaCategory, GacetaDocument, InstitutionalContent, InstitutionalValue, Mayor, Media, Permission, Role, SiteSetting, User
+from app.models import Authority, GacetaCategory, GacetaDocument, InstitutionalContent, InstitutionalValue, Mayor, Media, OrganizationalUnit, Permission, Role, SiteSetting, User
 from app.common.schemas import PaginatedResponse, paginate
 
 settings = get_settings()
@@ -76,6 +77,22 @@ class ValuePayload(BaseModel):
     sort_order: int = 0
     is_active: bool = True
 
+UnitDisplayOrder = Annotated[int, Field(ge=0, le=2_147_483_647)]
+
+
+class OrganizationalUnitPayload(BaseModel):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+    description: str | None = None
+    display_order: UnitDisplayOrder = 0
+    is_active: bool = True
+
+class OrganizationalUnitOrderItem(BaseModel):
+    id: uuid.UUID
+    display_order: UnitDisplayOrder
+
+class OrganizationalUnitReorderPayload(BaseModel):
+    items: list[OrganizationalUnitOrderItem]
+
 class AuthorityOrderItem(BaseModel):
     id: uuid.UUID
     display_order: int
@@ -106,6 +123,28 @@ class RolePayload(BaseModel):
 def setting_response(db: Session) -> dict:
     values = {row.key: row.value for row in db.scalars(select(SiteSetting)).all()}
     return values
+
+# Claves que el sitio público puede consultar. Todo lo demás queda bajo
+# autenticación de administración.
+PUBLIC_SETTING_KEYS = (
+    'name',
+    'shortName',
+    'motto',
+    'locationLine',
+    'email',
+    'phone',
+    'address',
+    'hours',
+    'copyright',
+    'edition',
+    'facebook',
+    'instagram',
+    'youtube',
+)
+
+def public_setting_response(db: Session) -> dict:
+    rows = db.scalars(select(SiteSetting).where(SiteSetting.key.in_(PUBLIC_SETTING_KEYS)))
+    return {row.key: row.value for row in rows}
 
 def media_url(media_id: uuid.UUID | None) -> str | None:
     return f'{settings.public_base_url}/api/public/media/{media_id}' if media_id else None
@@ -203,7 +242,7 @@ def me(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
 
 @app.get('/api/public/site-settings')
 def public_settings(db: Session = Depends(get_db)):
-    return setting_response(db)
+    return public_setting_response(db)
 
 @app.get('/api/admin/site-settings')
 def admin_settings(user: User = Depends(require_permission('gestion.settings.read')), db: Session = Depends(get_db)):
@@ -303,6 +342,110 @@ def deactivate_value(value_id: uuid.UUID, user: User = Depends(require_permissio
     row = db.get(InstitutionalValue, value_id)
     if row is None: raise HTTPException(404, 'Valor no encontrado')
     row.is_active = False; db.commit(); return {'id': str(row.id), 'is_active': False}
+
+def organizational_unit_response(row: OrganizationalUnit) -> dict:
+    return {
+        'id': str(row.id),
+        'name': row.name,
+        'description': row.description,
+        'display_order': row.display_order,
+        'is_active': row.is_active,
+    }
+
+@app.get('/api/public/organizational-units')
+def public_organizational_units(db: Session = Depends(get_db)):
+    rows = db.scalars(
+        select(OrganizationalUnit)
+        .where(OrganizationalUnit.is_active.is_(True))
+        .order_by(OrganizationalUnit.display_order, OrganizationalUnit.created_at, OrganizationalUnit.id)
+    ).all()
+    return [organizational_unit_response(x) for x in rows]
+
+@app.get('/api/admin/organizational-units')
+def admin_organizational_units(user: User = Depends(require_permission('gestion.organizational_units.read')), db: Session = Depends(get_db)):
+    rows = db.scalars(select(OrganizationalUnit).order_by(OrganizationalUnit.display_order, OrganizationalUnit.created_at, OrganizationalUnit.id)).all()
+    return [organizational_unit_response(x) for x in rows]
+
+@app.post('/api/admin/organizational-units')
+def create_organizational_unit(
+    body: OrganizationalUnitPayload,
+    user: User = Depends(require_permission('gestion.organizational_units.manage')),
+    db: Session = Depends(get_db),
+):
+    row = OrganizationalUnit(**body.model_dump())
+    db.add(row)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, 'La unidad organizacional ya existe') from exc
+    db.refresh(row)
+    return organizational_unit_response(row)
+
+@app.put('/api/admin/organizational-units/reorder')
+def reorder_organizational_units(
+    body: OrganizationalUnitReorderPayload,
+    user: User = Depends(require_permission('gestion.organizational_units.manage')),
+    db: Session = Depends(get_db),
+):
+    order_by_id = {item.id: item.display_order for item in body.items}
+    if len(order_by_id) != len(body.items):
+        raise HTTPException(422, 'La lista contiene unidades duplicadas')
+    units = db.scalars(select(OrganizationalUnit).where(OrganizationalUnit.id.in_(order_by_id))).all()
+    if len(units) != len(order_by_id):
+        raise HTTPException(404, 'Unidad organizacional no encontrada')
+    for unit in units:
+        unit.display_order = order_by_id[unit.id]
+    db.commit()
+    rows = db.scalars(select(OrganizationalUnit).order_by(OrganizationalUnit.display_order, OrganizationalUnit.created_at, OrganizationalUnit.id)).all()
+    return [organizational_unit_response(x) for x in rows]
+
+@app.put('/api/admin/organizational-units/{unit_id}')
+def update_organizational_unit(
+    unit_id: uuid.UUID,
+    body: OrganizationalUnitPayload,
+    user: User = Depends(require_permission('gestion.organizational_units.manage')),
+    db: Session = Depends(get_db),
+):
+    row = db.get(OrganizationalUnit, unit_id)
+    if row is None:
+        raise HTTPException(404, 'Unidad organizacional no encontrada')
+    for key, value in body.model_dump().items():
+        setattr(row, key, value)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, 'La unidad organizacional ya existe') from exc
+    db.refresh(row)
+    return organizational_unit_response(row)
+
+def set_organizational_unit_active(db: Session, unit_id: uuid.UUID, active: bool) -> dict:
+    row = db.get(OrganizationalUnit, unit_id)
+    if row is None:
+        raise HTTPException(404, 'Unidad organizacional no encontrada')
+    row.is_active = active
+    db.commit()
+    return organizational_unit_response(row)
+
+
+@app.post('/api/admin/organizational-units/{unit_id}/activate')
+def activate_organizational_unit(
+    unit_id: uuid.UUID,
+    user: User = Depends(require_permission('gestion.organizational_units.manage')),
+    db: Session = Depends(get_db),
+):
+    return set_organizational_unit_active(db, unit_id, True)
+
+
+@app.post('/api/admin/organizational-units/{unit_id}/deactivate')
+def deactivate_organizational_unit(
+    unit_id: uuid.UUID,
+    user: User = Depends(require_permission('gestion.organizational_units.manage')),
+    db: Session = Depends(get_db),
+):
+    return set_organizational_unit_active(db, unit_id, False)
+
 
 def authority_response(row: Authority) -> dict:
     return {
@@ -445,11 +588,18 @@ def toggle_category(category_id: uuid.UUID, action: str, user: User = Depends(re
     if row is None: raise HTTPException(404, 'Categoría no encontrada')
     row.is_active = action == 'activate'; db.commit(); return category_response(row)
 
+def emitter_response(row: GacetaDocument) -> dict | None:
+    if row.emitter_unit is not None:
+        return {'unit_id': str(row.emitter_unit.id), 'name': row.emitter_unit.name}
+    if row.emitter_label:
+        return {'unit_id': None, 'name': row.emitter_label}
+    return None
+
 def document_response(row: GacetaDocument) -> dict:
-    return {'id': str(row.id), 'category_id': str(row.category_id), 'category': category_response(row.category), 'number': row.number, 'title': row.title, 'description': row.description, 'published_at': row.published_at.isoformat(), 'is_published': row.is_published, 'pdf': media_response(row.pdf)}
+    return {'id': str(row.id), 'category_id': str(row.category_id), 'category': category_response(row.category), 'number': row.number, 'title': row.title, 'description': row.description, 'published_at': row.published_at.isoformat(), 'is_published': row.is_published, 'emitter': emitter_response(row), 'pdf': media_response(row.pdf)}
 
 def document_query(db: Session, public: bool = False, q: str | None = None, category_id: uuid.UUID | None = None):
-    query = select(GacetaDocument).where(GacetaDocument.deleted_at.is_(None))
+    query = select(GacetaDocument).options(selectinload(GacetaDocument.emitter_unit)).where(GacetaDocument.deleted_at.is_(None))
     if public: query = query.where(GacetaDocument.is_published.is_(True))
     if q: query = query.where((GacetaDocument.title.ilike(f'%{q}%')) | (GacetaDocument.number.ilike(f'%{q}%')))
     if category_id: query = query.where(GacetaDocument.category_id == category_id)
@@ -481,7 +631,22 @@ def admin_gaceta_detail(document_id: uuid.UUID, user: User = Depends(require_per
     if row is None: raise HTTPException(404, 'Documento no encontrado')
     return document_response(row)
 
-def save_document(*, db: Session, user: User, category_id: uuid.UUID, number: str, title: str, description: str | None, published_at: date, published: bool, pdf: UploadFile | None, row: GacetaDocument | None = None) -> GacetaDocument:
+def save_document(
+    *,
+    db: Session,
+    user: User,
+    category_id: uuid.UUID,
+    number: str,
+    title: str,
+    description: str | None,
+    published_at: date,
+    published: bool,
+    pdf: UploadFile | None,
+    emitter_unit_id: uuid.UUID | None = None,
+    emitter_label: str | None = None,
+    clear_emitter: bool = False,
+    row: GacetaDocument | None = None,
+) -> GacetaDocument:
     category = db.get(GacetaCategory, category_id)
     if category is None:
         raise HTTPException(422, 'Categoría inexistente')
@@ -494,12 +659,34 @@ def save_document(*, db: Session, user: User, category_id: uuid.UUID, number: st
             raise HTTPException(422, 'La categoría está inactiva; reactívela o elige otra')
     elif category.id != row.category_id and not category.is_active:
         raise HTTPException(422, 'La categoría está inactiva; reactívela o elige otra')
+    clean_label = (emitter_label or '').strip() or None
+    if (emitter_unit_id and clean_label) or (clear_emitter and (emitter_unit_id or clean_label)):
+        raise HTTPException(422, 'Indique una unidad o un emisor en texto libre')
+    if clean_label and len(clean_label) > 200:
+        raise HTTPException(422, 'El emisor en texto no puede superar 200 caracteres')
+    if emitter_unit_id is not None and (row is None or row.emitter_unit_id != emitter_unit_id):
+        unit = db.get(OrganizationalUnit, emitter_unit_id)
+        if unit is None or not unit.is_active:
+            raise HTTPException(422, 'Seleccione una unidad organizacional activa')
     if row is None:
         if pdf is None: raise HTTPException(422, 'El PDF es obligatorio')
-        row = GacetaDocument(category_id=category_id, number=number.strip(), title=title.strip(), description=description, published_at=published_at, is_published=published, created_by_user_id=user.id, pdf=store_upload(pdf, 'pdf', user.id, db))
+        row = GacetaDocument(
+            category_id=category_id,
+            number=number.strip(),
+            title=title.strip(),
+            description=description,
+            published_at=published_at,
+            is_published=published,
+            created_by_user_id=user.id,
+            emitter_unit_id=emitter_unit_id,
+            emitter_label=clean_label,
+            pdf=store_upload(pdf, 'pdf', user.id, db),
+        )
         db.add(row)
     else:
         row.category_id, row.number, row.title, row.description, row.published_at, row.is_published = category_id, number.strip(), title.strip(), description, published_at, published
+        if clear_emitter or emitter_unit_id is not None or emitter_label is not None:
+            row.emitter_unit_id, row.emitter_label = emitter_unit_id, clean_label
         if pdf:
             previous_pdf = row.pdf
             row.pdf = store_upload(pdf, 'pdf', user.id, db)
@@ -507,14 +694,66 @@ def save_document(*, db: Session, user: User, category_id: uuid.UUID, number: st
     db.commit(); db.refresh(row); return row
 
 @app.post('/api/admin/gaceta')
-def create_document(category_id: uuid.UUID = Form(...), number: str = Form(...), title: str = Form(...), description: str | None = Form(None), published_at: date = Form(...), is_published: bool = Form(False), pdf: UploadFile = File(...), user: User = Depends(require_permission('gestion.gaceta.manage')), db: Session = Depends(get_db)):
-    return document_response(save_document(db=db, user=user, category_id=category_id, number=number, title=title, description=description, published_at=published_at, published=is_published, pdf=pdf))
+def create_document(
+    category_id: uuid.UUID = Form(...),
+    number: str = Form(...),
+    title: str = Form(...),
+    description: str | None = Form(None),
+    published_at: date = Form(...),
+    is_published: bool = Form(False),
+    emitter_unit_id: uuid.UUID | None = Form(None),
+    emitter_label: str | None = Form(None),
+    pdf: UploadFile = File(...),
+    user: User = Depends(require_permission('gestion.gaceta.manage')),
+    db: Session = Depends(get_db),
+):
+    return document_response(save_document(
+        db=db,
+        user=user,
+        category_id=category_id,
+        number=number,
+        title=title,
+        description=description,
+        published_at=published_at,
+        published=is_published,
+        emitter_unit_id=emitter_unit_id,
+        emitter_label=emitter_label,
+        pdf=pdf,
+    ))
 
 @app.put('/api/admin/gaceta/{document_id}')
-def update_document(document_id: uuid.UUID, category_id: uuid.UUID = Form(...), number: str = Form(...), title: str = Form(...), description: str | None = Form(None), published_at: date = Form(...), is_published: bool = Form(False), pdf: UploadFile | None = File(None), user: User = Depends(require_permission('gestion.gaceta.manage')), db: Session = Depends(get_db)):
+def update_document(
+    document_id: uuid.UUID,
+    category_id: uuid.UUID = Form(...),
+    number: str = Form(...),
+    title: str = Form(...),
+    description: str | None = Form(None),
+    published_at: date = Form(...),
+    is_published: bool = Form(False),
+    emitter_unit_id: uuid.UUID | None = Form(None),
+    emitter_label: str | None = Form(None),
+    clear_emitter: bool = Form(False),
+    pdf: UploadFile | None = File(None),
+    user: User = Depends(require_permission('gestion.gaceta.manage')),
+    db: Session = Depends(get_db),
+):
     row = db.scalar(document_query(db).where(GacetaDocument.id == document_id))
     if row is None: raise HTTPException(404, 'Documento no encontrado')
-    return document_response(save_document(db=db, user=user, category_id=category_id, number=number, title=title, description=description, published_at=published_at, published=is_published, pdf=pdf, row=row))
+    return document_response(save_document(
+        db=db,
+        user=user,
+        category_id=category_id,
+        number=number,
+        title=title,
+        description=description,
+        published_at=published_at,
+        published=is_published,
+        emitter_unit_id=emitter_unit_id,
+        emitter_label=emitter_label,
+        pdf=pdf,
+        clear_emitter=clear_emitter,
+        row=row,
+    ))
 
 @app.delete('/api/admin/gaceta/{document_id}')
 def delete_document(document_id: uuid.UUID, user: User = Depends(require_permission('gestion.gaceta.manage')), db: Session = Depends(get_db)):
