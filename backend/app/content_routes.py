@@ -12,6 +12,7 @@ from typing import Any
 from fastapi import Depends, HTTPException, Query, Request
 from pydantic import BaseModel, EmailStr, Field, model_validator
 from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from app.auth import require_permission
@@ -19,7 +20,13 @@ from app.common.schemas import paginate
 from app.core.database import get_db
 from app.dates import subtract_one_calendar_month
 from app.media_helpers import media_response
-from app.display_order import EditorialReorderPayload, ReorderIdsPayload, reorder_by_ids
+from app.display_order import (
+    EditorialReorderPayload,
+    ReorderIdsPayload,
+    assert_display_order_available,
+    next_display_order,
+    reorder_by_ids,
+)
 from app.safe_url import normalize_https_url
 from app.youtube import normalize_youtube_url, youtube_embed_url
 from app.models import (
@@ -1195,6 +1202,26 @@ def register_content_routes(app) -> None:
         ).all()
         return [link_response(x) for x in rows]
 
+    def _editorial_scope(section: str):
+        return select(EditorialLink).where(EditorialLink.deleted_at.is_(None), EditorialLink.section == section)
+
+    def _resolve_editorial_order(db: Session, *, section: str, requested: int, exclude_id: uuid.UUID | None) -> int:
+        scope = _editorial_scope(section)
+        order = requested
+        if exclude_id is None and order <= 0:
+            order = next_display_order(db, EditorialLink, scope)
+        if order < 0:
+            raise HTTPException(422, 'El orden debe ser un entero mayor o igual a cero.')
+        assert_display_order_available(
+            db,
+            EditorialLink,
+            order_attr='display_order',
+            order_value=order,
+            scope=scope,
+            exclude_id=exclude_id,
+        )
+        return order
+
     @app.post('/api/admin/editorial-links')
     def admin_editorial_links_create(
         body: EditorialLinkPayload,
@@ -1203,9 +1230,16 @@ def register_content_routes(app) -> None:
     ):
         data = body.model_dump()
         data['href'] = _clean_editorial_href(data['href'], section=data['section'], open_in_new_tab=data['open_in_new_tab'])
+        data['display_order'] = _resolve_editorial_order(
+            db, section=data['section'], requested=data['display_order'], exclude_id=None
+        )
         row = EditorialLink(**data)
         db.add(row)
-        db.commit()
+        try:
+            db.commit()
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(409, 'Ya existe un enlace con la misma posición en esta sección.') from exc
         db.refresh(row)
         return link_response(row)
 
@@ -1221,9 +1255,16 @@ def register_content_routes(app) -> None:
             raise HTTPException(404, 'Enlace no encontrado')
         data = body.model_dump()
         data['href'] = _clean_editorial_href(data['href'], section=data['section'], open_in_new_tab=data['open_in_new_tab'])
+        data['display_order'] = _resolve_editorial_order(
+            db, section=data['section'], requested=data['display_order'], exclude_id=row.id
+        )
         for key, value in data.items():
             setattr(row, key, value)
-        db.commit()
+        try:
+            db.commit()
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(409, 'Ya existe un enlace con la misma posición en esta sección.') from exc
         db.refresh(row)
         return link_response(row)
 

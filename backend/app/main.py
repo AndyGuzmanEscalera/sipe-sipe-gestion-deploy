@@ -725,7 +725,16 @@ def save_document(
             previous_pdf = row.pdf
             row.pdf = store_upload(pdf, 'pdf', user.id, db)
             supersede_media(db, previous_pdf)
-    db.commit(); db.refresh(row); return row
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            409,
+            'Ya existe un documento municipal con esta numeración. Verifique el número ingresado.',
+        ) from exc
+    db.refresh(row)
+    return row
 
 @app.post('/api/admin/gaceta')
 def create_document(
