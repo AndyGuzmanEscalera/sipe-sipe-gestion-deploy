@@ -631,6 +631,22 @@ def admin_gaceta_detail(document_id: uuid.UUID, user: User = Depends(require_per
     if row is None: raise HTTPException(404, 'Documento no encontrado')
     return document_response(row)
 
+def _parse_optional_uuid(value: str | None, label: str) -> uuid.UUID | None:
+    """Acepta un identificador opcional enviado como texto.
+
+    Los clientes web envían cadenas vacías cuando el campo no se usa; un
+    valor vacío equivale a "sin referencia", no a un error de validación.
+    """
+    if value is None:
+        return None
+    raw = value.strip()
+    if not raw:
+        return None
+    try:
+        return uuid.UUID(raw)
+    except ValueError as exc:
+        raise HTTPException(422, f'{label} no es válida') from exc
+
 def save_document(
     *,
     db: Session,
@@ -701,7 +717,7 @@ def create_document(
     description: str | None = Form(None),
     published_at: date = Form(...),
     is_published: bool = Form(False),
-    emitter_unit_id: uuid.UUID | None = Form(None),
+    emitter_unit_id: str | None = Form(None),
     emitter_label: str | None = Form(None),
     pdf: UploadFile = File(...),
     user: User = Depends(require_permission('gestion.gaceta.manage')),
@@ -716,7 +732,7 @@ def create_document(
         description=description,
         published_at=published_at,
         published=is_published,
-        emitter_unit_id=emitter_unit_id,
+        emitter_unit_id=_parse_optional_uuid(emitter_unit_id, 'La unidad organizacional emisora'),
         emitter_label=emitter_label,
         pdf=pdf,
     ))
@@ -730,7 +746,7 @@ def update_document(
     description: str | None = Form(None),
     published_at: date = Form(...),
     is_published: bool = Form(False),
-    emitter_unit_id: uuid.UUID | None = Form(None),
+    emitter_unit_id: str | None = Form(None),
     emitter_label: str | None = Form(None),
     clear_emitter: bool = Form(False),
     pdf: UploadFile | None = File(None),
@@ -748,7 +764,7 @@ def update_document(
         description=description,
         published_at=published_at,
         published=is_published,
-        emitter_unit_id=emitter_unit_id,
+        emitter_unit_id=_parse_optional_uuid(emitter_unit_id, 'La unidad organizacional emisora'),
         emitter_label=emitter_label,
         pdf=pdf,
         clear_emitter=clear_emitter,

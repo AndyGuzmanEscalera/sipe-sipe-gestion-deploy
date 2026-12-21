@@ -1,6 +1,6 @@
 from sqlalchemy import select
 from app.core.database import SessionLocal
-from app.models import Permission, Role, RolePermission
+from app.models import OrganizationalUnit, Permission, Role, RolePermission
 
 PERMISSIONS = [
     'gestion.settings.read', 'gestion.settings.manage', 'gestion.mayor.read', 'gestion.mayor.manage',
@@ -19,6 +19,42 @@ EDITOR = {
     'gestion.media.read', 'gestion.media.upload',
 }
 
+# Catálogo de unidades organizacionales del municipio.
+#
+# Procedencia: era el fixture `organizationalUnits` del sitio público
+# (src/data/institucional.ts del repositorio website_sipe_sipe), eliminado al
+# migrar esa sección a la API pública. Es también el catálogo de emisores
+# disponibles para los documentos de Gaceta.
+#
+# La carga es idempotente: no duplica registros ni sobrescribe los cambios
+# hechos desde el panel. Sólo crea las unidades que faltan.
+ORGANIZATIONAL_UNIT_CATALOG = [
+    'Alcaldía',
+    'Concejo Municipal',
+    'Secretaría de Gobierno',
+    'Secretaría de Hacienda',
+    'Secretaría de Obras Públicas',
+    'Secretaría de Desarrollo Humano',
+    'Secretaría de Desarrollo Económico',
+    'Unidad de Comunicación',
+    'Unidad de Sistemas e Informática',
+]
+
+def _seed_organizational_units(db) -> int:
+    existing = {row.name for row in db.scalars(select(OrganizationalUnit)).all()}
+    created = 0
+    for index, name in enumerate(ORGANIZATIONAL_UNIT_CATALOG):
+        if name in existing:
+            continue
+        db.add(OrganizationalUnit(
+            name=name,
+            description=None,
+            display_order=index,
+            is_active=True,
+        ))
+        created += 1
+    return created
+
 def main() -> None:
     db = SessionLocal()
     try:
@@ -36,8 +72,10 @@ def main() -> None:
                 role = Role(code=code, name=name, description=f'Rol {name}')
                 db.add(role)
             role.permissions = list(permissions.values()) if code == 'ADMIN' else [permissions[p] for p in EDITOR]
+        units = _seed_organizational_units(db)
         db.commit()
         print('Permisos y roles iniciales creados/actualizados.')
+        print(f'Unidades organizacionales: {units} creadas.')
     finally:
         db.close()
 

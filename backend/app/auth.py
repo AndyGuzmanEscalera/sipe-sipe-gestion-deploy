@@ -62,12 +62,22 @@ def login_user(db: Session, username: str, password: str) -> tuple[User, str]:
     raw = create_session(db, user)
     return user, raw
 
+def _as_utc(value: datetime) -> datetime:
+    """Normaliza a UTC con zona horaria.
+
+    PostgreSQL devuelve TIMESTAMPTZ con zona, pero algunos drivers (SQLite en
+    pruebas) la devuelven naive. Comparar naive con aware lanza TypeError.
+    """
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
 def refresh_user(db: Session, raw: str) -> tuple[User, str]:
     session = db.scalar(select(AuthSession).where(AuthSession.refresh_token_hash == hash_refresh_token(raw), AuthSession.revoked_at.is_(None)).with_for_update())
     if session is None:
         raise HTTPException(status_code=401, detail='Sesión inválida')
     now = datetime.now(timezone.utc)
-    if session.expires_at < now:
+    if _as_utc(session.expires_at) < now:
         raise HTTPException(status_code=401, detail='Sesión expirada')
     user = db.get(User, session.user_id)
     if user is None or not user.is_active:
