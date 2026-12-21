@@ -21,6 +21,8 @@ from app.core.database import get_db
 from app.core.error_middleware import SafeErrorMiddleware
 from app.core.security import clear_refresh_cookie, set_refresh_cookie
 from app.core.storage import get_storage_service
+from app.content_routes import register_content_routes
+from app.media_helpers import media_admin_response, media_response, media_url, store_upload, supersede_media
 from app.models import Authority, GacetaCategory, GacetaDocument, InstitutionalContent, InstitutionalValue, Mayor, Media, OrganizationalUnit, Permission, Role, SiteSetting, User
 from app.common.schemas import PaginatedResponse, paginate
 
@@ -145,65 +147,6 @@ PUBLIC_SETTING_KEYS = (
 def public_setting_response(db: Session) -> dict:
     rows = db.scalars(select(SiteSetting).where(SiteSetting.key.in_(PUBLIC_SETTING_KEYS)))
     return {row.key: row.value for row in rows}
-
-def media_url(media_id: uuid.UUID | None) -> str | None:
-    return f'{settings.public_base_url}/api/public/media/{media_id}' if media_id else None
-
-def media_response(row: Media | None) -> dict | None:
-    if row is None:
-        return None
-    return {'id': str(row.id), 'original_filename': row.original_filename, 'mime_type': row.mime_type, 'size_bytes': row.size_bytes, 'sha256': row.sha256, 'kind': row.kind, 'url': media_url(row.id)}
-
-def media_admin_response(row: Media) -> dict:
-    return {
-        'id': str(row.id),
-        'original_filename': row.original_filename,
-        'mime_type': row.mime_type,
-        'size_bytes': row.size_bytes,
-        'sha256': row.sha256,
-        'kind': row.kind,
-        'storage_path': row.storage_path,
-        'url': media_url(row.id),
-        'is_active': row.is_active,
-        'superseded_at': row.superseded_at.isoformat() if row.superseded_at else None,
-        'deleted_at': row.deleted_at.isoformat() if row.deleted_at else None,
-        'created_at': row.created_at.isoformat() if row.created_at else None,
-    }
-
-def supersede_media(db: Session, row: Media | None) -> None:
-    """Marca un archivo como reemplazado.
-
-    El binario NO se borra del disco: se conserva para auditoría. El archivo
-    deja de servirse públicamente porque `is_active` pasa a False.
-    """
-    if row is None or not row.is_active:
-        return
-    row.is_active = False
-    row.superseded_at = datetime.now(timezone.utc)
-
-def store_upload(upload: UploadFile, kind: str, owner_id: uuid.UUID, db: Session) -> Media:
-    allowed = {'pdf': {'application/pdf'}, 'image': {'image/jpeg', 'image/png', 'image/webp'}}
-    mime = (upload.content_type or '').lower()
-    if mime not in allowed[kind]:
-        raise HTTPException(422, f'Tipo de archivo no permitido: {mime}')
-    payload = upload.file.read()
-    maximum = settings.max_pdf_size_bytes if kind == 'pdf' else settings.max_image_size_bytes
-    if not payload or len(payload) > maximum:
-        raise HTTPException(413, 'Archivo vacío o supera el tamaño máximo')
-    if kind == 'pdf' and not payload.startswith(b'%PDF-'):
-        raise HTTPException(422, 'El archivo no contiene una firma PDF válida')
-    if kind == 'image' and not (payload.startswith(b'\xff\xd8\xff') or payload.startswith(b'\x89PNG') or payload.startswith(b'RIFF')):
-        raise HTTPException(422, 'El archivo no contiene una imagen válida')
-    name = Path(upload.filename or 'archivo').name
-    safe = re.sub(r'[^A-Za-z0-9._-]+', '_', name).strip('._')[:200] or 'archivo'
-    row_id = uuid.uuid4()
-    extension = Path(safe).suffix.lower() or ('.pdf' if kind == 'pdf' else '.bin')
-    key = f'{"gaceta" if kind == "pdf" else "media"}/{datetime.now().year}/{row_id}/{row_id}{extension}'
-    get_storage_service().put(key, payload)
-    row = Media(id=row_id, original_filename=safe, mime_type=mime, size_bytes=len(payload), sha256=hashlib.sha256(payload).hexdigest(), storage_path=key, kind=kind, uploaded_by_user_id=owner_id)
-    db.add(row)
-    db.flush()
-    return row
 
 @app.get('/health')
 def health() -> dict[str, str]:
@@ -598,16 +541,51 @@ def emitter_response(row: GacetaDocument) -> dict | None:
 def document_response(row: GacetaDocument) -> dict:
     return {'id': str(row.id), 'category_id': str(row.category_id), 'category': category_response(row.category), 'number': row.number, 'title': row.title, 'description': row.description, 'published_at': row.published_at.isoformat(), 'is_published': row.is_published, 'emitter': emitter_response(row), 'pdf': media_response(row.pdf)}
 
-def document_query(db: Session, public: bool = False, q: str | None = None, category_id: uuid.UUID | None = None):
-    query = select(GacetaDocument).options(selectinload(GacetaDocument.emitter_unit)).where(GacetaDocument.deleted_at.is_(None))
-    if public: query = query.where(GacetaDocument.is_published.is_(True))
-    if q: query = query.where((GacetaDocument.title.ilike(f'%{q}%')) | (GacetaDocument.number.ilike(f'%{q}%')))
-    if category_id: query = query.where(GacetaDocument.category_id == category_id)
+def document_query(
+    db: Session,
+    public: bool = False,
+    q: str | None = None,
+    category_id: uuid.UUID | None = None,
+    year: int | None = None,
+    emitter_unit_id: uuid.UUID | None = None,
+):
+    query = select(GacetaDocument).options(selectinload(GacetaDocument.emitter_unit), selectinload(GacetaDocument.category)).where(GacetaDocument.deleted_at.is_(None))
+    if public:
+        query = query.where(GacetaDocument.is_published.is_(True))
+    if q:
+        query = query.where(
+            (GacetaDocument.title.ilike(f'%{q}%'))
+            | (GacetaDocument.number.ilike(f'%{q}%'))
+            | (GacetaDocument.description.ilike(f'%{q}%'))
+        )
+    if category_id:
+        query = query.where(GacetaDocument.category_id == category_id)
+    if year is not None:
+        query = query.where(func.extract('year', GacetaDocument.published_at) == year)
+    if emitter_unit_id:
+        query = query.where(GacetaDocument.emitter_unit_id == emitter_unit_id)
     return query.order_by(GacetaDocument.published_at.desc(), GacetaDocument.created_at.desc())
 
+@app.get('/api/public/gaceta/categories')
+def public_gaceta_categories(db: Session = Depends(get_db)):
+    rows = db.scalars(
+        select(GacetaCategory).where(GacetaCategory.is_active.is_(True)).order_by(GacetaCategory.sort_order.asc())
+    ).all()
+    return [category_response(x) for x in rows]
+
 @app.get('/api/public/gaceta')
-def public_gaceta(page: int = Query(1, ge=1), page_size: int = Query(10, ge=1, le=100), q: str | None = None, category: uuid.UUID | None = None, db: Session = Depends(get_db)):
-    query = document_query(db, True, q, category)
+def public_gaceta(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    q: str | None = None,
+    category: uuid.UUID | None = None,
+    category_id: uuid.UUID | None = None,
+    year: int | None = Query(None, ge=1900, le=2100),
+    emitter_unit_id: uuid.UUID | None = None,
+    db: Session = Depends(get_db),
+):
+    cat = category_id or category
+    query = document_query(db, True, q, cat, year, emitter_unit_id)
     total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
     rows = db.scalars(query.offset((page - 1) * page_size).limit(page_size)).all()
     return paginate([document_response(x) for x in rows], total, page, page_size)
@@ -619,8 +597,17 @@ def public_gaceta_detail(document_id: uuid.UUID, db: Session = Depends(get_db)):
     return document_response(row)
 
 @app.get('/api/admin/gaceta')
-def admin_gaceta(page: int = Query(1, ge=1), page_size: int = Query(10, ge=1, le=100), q: str | None = None, category: uuid.UUID | None = None, user: User = Depends(require_permission('gestion.gaceta.read')), db: Session = Depends(get_db)):
-    query = document_query(db, False, q, category)
+def admin_gaceta(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    q: str | None = None,
+    category: uuid.UUID | None = None,
+    year: int | None = Query(None, ge=1900, le=2100),
+    emitter_unit_id: uuid.UUID | None = None,
+    user: User = Depends(require_permission('gestion.gaceta.read')),
+    db: Session = Depends(get_db),
+):
+    query = document_query(db, False, q, category, year, emitter_unit_id)
     total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
     rows = db.scalars(query.offset((page - 1) * page_size).limit(page_size)).all()
     return paginate([document_response(x) for x in rows], total, page, page_size)
@@ -965,3 +952,6 @@ def update_role(role_id: uuid.UUID, body: RolePayload, user: User = Depends(requ
     row.permissions = [x for x in (db.get(Permission, item) for item in body.permission_ids) if x]
     db.commit(); db.refresh(row)
     return {'id': str(row.id), 'code': row.code, 'name': row.name, 'description': row.description, 'is_active': row.is_active, 'permission_ids': [str(x.id) for x in row.permissions]}
+
+
+register_content_routes(app)

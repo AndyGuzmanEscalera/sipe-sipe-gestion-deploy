@@ -9,6 +9,17 @@ PERMISSIONS = [
     'gestion.organizational_units.read', 'gestion.organizational_units.manage',
     'gestion.gaceta.read', 'gestion.gaceta.manage',
     'gestion.gaceta.publish', 'gestion.media.read', 'gestion.media.upload', 'gestion.media.manage',
+    'gestion.news.read', 'gestion.news.manage',
+    'gestion.events.read', 'gestion.events.manage',
+    'gestion.notices.read', 'gestion.notices.manage',
+    'gestion.gallery.read', 'gestion.gallery.manage',
+    'gestion.procedures.read', 'gestion.procedures.manage',
+    'gestion.tourism.read', 'gestion.tourism.manage',
+    'gestion.transparency.read', 'gestion.transparency.manage',
+    'gestion.council.read', 'gestion.council.manage',
+    'gestion.stats.read', 'gestion.stats.manage',
+    'gestion.links.read', 'gestion.links.manage',
+    'gestion.contact.read',
     'gestion.users.read', 'gestion.users.manage', 'gestion.roles.read', 'gestion.roles.manage', 'gestion.roles.assign',
 ]
 EDITOR = {
@@ -17,6 +28,16 @@ EDITOR = {
     'gestion.organizational_units.read', 'gestion.organizational_units.manage',
     'gestion.gaceta.read', 'gestion.gaceta.manage', 'gestion.gaceta.publish',
     'gestion.media.read', 'gestion.media.upload',
+    'gestion.news.read', 'gestion.news.manage',
+    'gestion.events.read', 'gestion.events.manage',
+    'gestion.notices.read', 'gestion.notices.manage',
+    'gestion.gallery.read', 'gestion.gallery.manage',
+    'gestion.procedures.read', 'gestion.procedures.manage',
+    'gestion.tourism.read', 'gestion.tourism.manage',
+    'gestion.transparency.read', 'gestion.transparency.manage',
+    'gestion.council.read', 'gestion.council.manage',
+    'gestion.stats.read', 'gestion.stats.manage',
+    'gestion.links.read', 'gestion.links.manage',
 }
 
 # Catálogo de unidades organizacionales del municipio.
@@ -74,6 +95,9 @@ def main() -> None:
             role.permissions = list(permissions.values()) if code == 'ADMIN' else [permissions[p] for p in EDITOR]
         units = _seed_organizational_units(db)
         db.commit()
+        from app.scripts.seed_portal_content import main as seed_portal_content
+
+        seed_portal_content()
         print('Permisos y roles iniciales creados/actualizados.')
         print(f'Unidades organizacionales: {units} creadas.')
     finally:

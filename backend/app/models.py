@@ -186,3 +186,194 @@ class GacetaDocument(Base):
     category: Mapped[GacetaCategory] = relationship()
     pdf: Mapped[Media] = relationship(foreign_keys=[pdf_media_id])
     emitter_unit: Mapped[OrganizationalUnit | None] = relationship()
+
+
+class NewsArticle(Base):
+    __tablename__ = 'news_articles'
+    __table_args__ = (Index('uq_news_articles_slug', 'slug', unique=True),)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    title: Mapped[str] = mapped_column(String(500))
+    slug: Mapped[str] = mapped_column(String(200))
+    excerpt: Mapped[str] = mapped_column(Text, default='')
+    body: Mapped[str] = mapped_column(Text, default='')
+    category: Mapped[str | None] = mapped_column(String(120))
+    author: Mapped[str | None] = mapped_column(String(200))
+    cover_media_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey('media.id'))
+    published_at: Mapped[date] = mapped_column(Date)
+    featured: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_published: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cover: Mapped[Media | None] = relationship()
+
+
+class MunicipalEvent(Base):
+    __tablename__ = 'municipal_events'
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    title: Mapped[str] = mapped_column(String(500))
+    description: Mapped[str] = mapped_column(Text, default='')
+    location: Mapped[str] = mapped_column(String(300), default='')
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    media_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey('media.id'))
+    featured: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_published: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    media: Mapped[Media | None] = relationship()
+
+
+class PublicNotice(Base):
+    __tablename__ = 'public_notices'
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    title: Mapped[str] = mapped_column(String(500))
+    tag: Mapped[str] = mapped_column(String(80), default='Aviso')
+    description: Mapped[str] = mapped_column(Text, default='')
+    link_url: Mapped[str] = mapped_column(String(500), default='')
+    start_date: Mapped[date] = mapped_column(Date)
+    end_date: Mapped[date | None] = mapped_column(Date)
+    priority: Mapped[int] = mapped_column(Integer, default=0)
+    is_published: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class GalleryItem(Base):
+    __tablename__ = 'gallery_items'
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    media_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('media.id'))
+    title: Mapped[str] = mapped_column(String(300), default='')
+    caption: Mapped[str] = mapped_column(Text, default='')
+    credit: Mapped[str] = mapped_column(Text, default='')
+    display_order: Mapped[int] = mapped_column(Integer, default=0)
+    is_published: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    media: Mapped[Media] = relationship()
+
+
+class MunicipalProcedure(Base):
+    __tablename__ = 'municipal_procedures'
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String(300))
+    description: Mapped[str] = mapped_column(Text, default='')
+    requirements: Mapped[str] = mapped_column(Text, default='')
+    cost_label: Mapped[str] = mapped_column(String(120), default='')
+    hours_label: Mapped[str] = mapped_column(String(200), default='')
+    unit_name: Mapped[str] = mapped_column(String(200), default='')
+    duration_days: Mapped[int | None] = mapped_column(Integer)
+    links_json: Mapped[str] = mapped_column(Text, default='[]')
+    documents_json: Mapped[str] = mapped_column(Text, default='[]')
+    display_order: Mapped[int] = mapped_column(Integer, default=0)
+    is_published: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class TourismSpot(Base):
+    __tablename__ = 'tourism_spots'
+    __table_args__ = (Index('uq_tourism_spots_slug', 'slug', unique=True),)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String(300))
+    slug: Mapped[str] = mapped_column(String(200))
+    summary: Mapped[str] = mapped_column(Text, default='')
+    location_label: Mapped[str] = mapped_column(String(300), default='')
+    distance_km: Mapped[str | None] = mapped_column(String(40))
+    extra_info: Mapped[str] = mapped_column(Text, default='')
+    media_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey('media.id'))
+    display_order: Mapped[int] = mapped_column(Integer, default=0)
+    is_published: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    media: Mapped[Media | None] = relationship()
+
+
+class TransparencyItem(Base):
+    __tablename__ = 'transparency_items'
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    title: Mapped[str] = mapped_column(String(300))
+    description: Mapped[str] = mapped_column(Text, default='')
+    url: Mapped[str] = mapped_column(String(500), default='')
+    media_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey('media.id'))
+    item_type: Mapped[str] = mapped_column(String(80), default='link')
+    icon: Mapped[str] = mapped_column(String(40), default='document')
+    display_order: Mapped[int] = mapped_column(Integer, default=0)
+    is_published: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    media: Mapped[Media | None] = relationship()
+
+
+class CouncilMember(Base):
+    __tablename__ = 'council_members'
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String(200))
+    role: Mapped[str] = mapped_column(String(200), default='')
+    block: Mapped[str] = mapped_column(String(200), default='')
+    commission: Mapped[str] = mapped_column(String(200), default='')
+    description: Mapped[str] = mapped_column(Text, default='')
+    photo_media_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey('media.id'))
+    display_order: Mapped[int] = mapped_column(Integer, default=0)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    is_published: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    photo: Mapped[Media | None] = relationship()
+
+
+class CouncilSettings(Base):
+    __tablename__ = 'council_settings'
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    president_name: Mapped[str] = mapped_column(String(200), default='')
+    session_schedule: Mapped[str] = mapped_column(Text, default='')
+    supplementary_info: Mapped[str] = mapped_column(Text, default='')
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)
+
+
+class SiteStat(Base):
+    __tablename__ = 'site_stats'
+    __table_args__ = (Index('uq_site_stats_key', 'stat_key', unique=True),)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    stat_key: Mapped[str | None] = mapped_column(String(80))
+    label: Mapped[str] = mapped_column(String(200))
+    value: Mapped[str] = mapped_column(String(120))
+    unit: Mapped[str] = mapped_column(String(80), default='')
+    display_order: Mapped[int] = mapped_column(Integer, default=0)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)
+
+
+class EditorialLink(Base):
+    __tablename__ = 'editorial_links'
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    section: Mapped[str] = mapped_column(String(40))
+    label: Mapped[str] = mapped_column(String(200))
+    href: Mapped[str] = mapped_column(String(500))
+    description: Mapped[str] = mapped_column(Text, default='')
+    icon: Mapped[str] = mapped_column(String(40), default='')
+    display_order: Mapped[int] = mapped_column(Integer, default=0)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    is_published: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ContactMessage(Base):
+    __tablename__ = 'contact_messages'
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String(200))
+    email: Mapped[str] = mapped_column(String(255))
+    subject: Mapped[str] = mapped_column(String(300))
+    message: Mapped[str] = mapped_column(Text)
+    client_ip: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
