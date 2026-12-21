@@ -147,88 +147,91 @@ class NoticePayload(BaseModel):
 
 class GalleryPayload(BaseModel):
     media_id: uuid.UUID
-    title: str = ''
-    caption: str = ''
-    credit: str = ''
-    display_order: int = 0
+    title: str = Field(default='', max_length=500)
+    caption: str = Field(default='', max_length=2000)
+    credit: str = Field(default='', max_length=300)
+    display_order: int = Field(default=0, ge=0)
     video_url: str | None = None
     is_published: bool = False
 
 
 class ProcedurePayload(BaseModel):
     name: str = Field(min_length=1, max_length=300)
-    description: str = ''
-    requirements: str = ''
-    cost_label: str = ''
-    hours_label: str = ''
-    unit_name: str = ''
-    duration_days: int | None = None
+    description: str = Field(default='', max_length=10000)
+    requirements: str = Field(default='', max_length=10000)
+    cost_label: str = Field(default='', max_length=200)
+    hours_label: str = Field(default='', max_length=200)
+    unit_name: str = Field(default='', max_length=200)
+    duration_days: int | None = Field(default=None, ge=0, le=9999)
     media_id: uuid.UUID | None = None
     video_url: str | None = None
     links_json: str = '[]'
     documents_json: str = '[]'
-    display_order: int = 0
+    display_order: int = Field(default=0, ge=0)
     is_published: bool = False
 
 
 class TourismPayload(BaseModel):
     name: str = Field(min_length=1, max_length=300)
-    slug: str | None = None
-    summary: str = ''
-    location_label: str = ''
-    distance_km: str | None = None
-    extra_info: str = ''
+    slug: str | None = Field(default=None, max_length=200)
+    summary: str = Field(default='', max_length=10000)
+    location_label: str = Field(default='', max_length=300)
+    distance_km: str | None = Field(default=None, max_length=80)
+    extra_info: str = Field(default='', max_length=5000)
     media_id: uuid.UUID | None = None
     video_url: str | None = None
-    display_order: int = 0
+    display_order: int = Field(default=0, ge=0)
     is_published: bool = False
 
 
 class TransparencyPayload(BaseModel):
     title: str = Field(min_length=1, max_length=300)
-    description: str = ''
-    url: str = ''
+    description: str = Field(default='', max_length=5000)
+    url: str = Field(default='', max_length=500)
     media_id: uuid.UUID | None = None
-    item_type: str = 'link'
-    icon: str = 'document'
+    item_type: str = Field(default='link', pattern=r'^(link|document|page)$')
+    icon: str = Field(default='document', max_length=40)
     video_url: str | None = None
-    display_order: int = 0
+    display_order: int = Field(default=0, ge=0)
     is_published: bool = False
 
 
 class CouncilMemberPayload(BaseModel):
     name: str = Field(min_length=1, max_length=200)
-    role: str = ''
-    block: str = ''
-    commission: str = ''
-    description: str = ''
+    role: str = Field(min_length=1, max_length=200)
+    block: str = Field(default='', max_length=200)
+    commission: str = Field(default='', max_length=200)
+    description: str = Field(default='', max_length=5000)
     photo_media_id: uuid.UUID | None = None
     video_url: str | None = None
-    display_order: int = 0
+    display_order: int = Field(default=0, ge=0)
     is_active: bool = True
     is_published: bool = False
 
 
 class CouncilSettingsPayload(BaseModel):
-    president_name: str = ''
-    session_schedule: str = ''
-    supplementary_info: str = ''
+    president_name: str = Field(default='', max_length=200)
+    session_schedule: str = Field(default='', max_length=5000)
+    supplementary_info: str = Field(default='', max_length=5000)
 
 
 class SiteStatPayload(BaseModel):
     stat_key: str | None = Field(default=None, max_length=80)
     label: str = Field(min_length=1, max_length=200)
     value: str = Field(min_length=1, max_length=120)
-    unit: str = ''
-    display_order: int = 0
+    unit: str = Field(default='', max_length=80)
+    display_order: int = Field(default=0, ge=0)
     is_active: bool = True
 
 
 _EXTERNAL_LINK_SECTIONS = frozenset({'external', 'correspondence_query', 'services'})
+_CORRESPONDENCE_QUERY_HREF = 'correspondence-query'
 
 
 def _clean_editorial_href(href: str, *, section: str, open_in_new_tab: bool) -> str:
     raw = href.strip()
+    if section == 'hero_shortcut' and raw.lower() in {_CORRESPONDENCE_QUERY_HREF, 'correspondence://query'}:
+        return _CORRESPONDENCE_QUERY_HREF
     if raw.lower().startswith('http://') or raw.lower().startswith('https://'):
         safe = normalize_https_url(raw)
         if safe is None:
