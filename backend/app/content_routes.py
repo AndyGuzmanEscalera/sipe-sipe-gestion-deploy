@@ -19,6 +19,7 @@ from app.common.schemas import paginate
 from app.core.database import get_db
 from app.dates import subtract_one_calendar_month
 from app.media_helpers import media_response
+from app.safe_url import normalize_https_url
 from app.youtube import normalize_youtube_url, youtube_embed_url
 from app.models import (
     ContactMessage,
@@ -203,6 +204,23 @@ class SiteStatPayload(BaseModel):
     is_active: bool = True
 
 
+_EXTERNAL_LINK_SECTIONS = frozenset({'external', 'correspondence_query', 'services'})
+
+
+def _clean_editorial_href(href: str, *, section: str, open_in_new_tab: bool) -> str:
+    raw = href.strip()
+    if raw.lower().startswith('http://') or raw.lower().startswith('https://'):
+        safe = normalize_https_url(raw)
+        if safe is None:
+            raise HTTPException(400, 'La URL externa debe usar HTTPS y un dominio válido')
+        return safe
+    if section in _EXTERNAL_LINK_SECTIONS or open_in_new_tab:
+        raise HTTPException(400, 'Este enlace debe ser una URL HTTPS completa')
+    if raw.startswith('javascript:') or raw.startswith('data:'):
+        raise HTTPException(400, 'URL no permitida')
+    return raw
+
+
 class EditorialLinkPayload(BaseModel):
     section: str = Field(min_length=1, max_length=40)
     label: str = Field(min_length=1, max_length=200)
@@ -210,6 +228,7 @@ class EditorialLinkPayload(BaseModel):
     description: str = ''
     icon: str = ''
     display_order: int = 0
+    open_in_new_tab: bool = False
     is_active: bool = True
     is_published: bool = False
 
@@ -380,6 +399,7 @@ def link_response(row: EditorialLink) -> dict[str, Any]:
         'description': row.description,
         'icon': row.icon,
         'display_order': row.display_order,
+        'open_in_new_tab': row.open_in_new_tab,
         'is_active': row.is_active,
         'is_published': row.is_published,
     }
@@ -1168,7 +1188,9 @@ def register_content_routes(app) -> None:
         user: User = Depends(require_permission('gestion.links.manage')),
         db: Session = Depends(get_db),
     ):
-        row = EditorialLink(**body.model_dump())
+        data = body.model_dump()
+        data['href'] = _clean_editorial_href(data['href'], section=data['section'], open_in_new_tab=data['open_in_new_tab'])
+        row = EditorialLink(**data)
         db.add(row)
         db.commit()
         db.refresh(row)
@@ -1184,7 +1206,9 @@ def register_content_routes(app) -> None:
         row = db.get(EditorialLink, item_id)
         if row is None or row.deleted_at:
             raise HTTPException(404, 'Enlace no encontrado')
-        for key, value in body.model_dump().items():
+        data = body.model_dump()
+        data['href'] = _clean_editorial_href(data['href'], section=data['section'], open_in_new_tab=data['open_in_new_tab'])
+        for key, value in data.items():
             setattr(row, key, value)
         db.commit()
         db.refresh(row)

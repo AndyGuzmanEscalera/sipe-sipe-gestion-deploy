@@ -17,7 +17,7 @@ docker compose ps
 docker compose exec backend alembic current
 ```
 
-Alembic esperado: **`gestion_0007`**.
+Alembic esperado: **`gestion_0008`** (o la head vigente en `alembic heads`).
 
 No usar `docker compose down -v`. No recrear el usuario admin.
 

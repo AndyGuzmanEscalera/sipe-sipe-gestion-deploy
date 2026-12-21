@@ -373,6 +373,7 @@ class EditorialLink(Base):
     description: Mapped[str] = mapped_column(Text, default='')
     icon: Mapped[str] = mapped_column(String(40), default='')
     display_order: Mapped[int] = mapped_column(Integer, default=0)
+    open_in_new_tab: Mapped[bool] = mapped_column(Boolean, default=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     is_published: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
