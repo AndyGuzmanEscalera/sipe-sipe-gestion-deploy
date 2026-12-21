@@ -1251,7 +1251,23 @@ def register_content_routes(app) -> None:
                 'subject': x.subject,
                 'message': x.message,
                 'client_ip': x.client_ip,
+                'is_read': x.is_read,
+                'read_at': x.read_at.isoformat() if x.read_at else None,
                 'created_at': x.created_at.isoformat(),
             }
             for x in rows
         ]
+
+    @app.post('/api/admin/contact-messages/{message_id}/read')
+    def admin_contact_mark_read(
+        message_id: uuid.UUID,
+        user: User = Depends(require_permission('gestion.contact.read')),
+        db: Session = Depends(get_db),
+    ):
+        row = db.get(ContactMessage, message_id)
+        if row is None:
+            raise HTTPException(404, 'Mensaje no encontrado')
+        row.is_read = True
+        row.read_at = datetime.now(timezone.utc)
+        db.commit()
+        return {'id': str(row.id), 'is_read': True, 'read_at': row.read_at.isoformat()}
