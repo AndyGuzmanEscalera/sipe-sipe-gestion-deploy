@@ -22,6 +22,7 @@ from app.core.error_middleware import SafeErrorMiddleware
 from app.core.security import clear_refresh_cookie, set_refresh_cookie
 from app.core.storage import get_storage_service
 from app.content_routes import register_content_routes
+from app.display_order import ReorderIdsPayload, reorder_by_ids
 from app.media_helpers import media_admin_response, media_response, media_url, store_upload, supersede_media
 from app.models import Authority, GacetaCategory, GacetaDocument, InstitutionalContent, InstitutionalValue, Mayor, Media, OrganizationalUnit, Permission, Role, SiteSetting, User
 from app.common.schemas import PaginatedResponse, paginate
@@ -286,6 +287,21 @@ def deactivate_value(value_id: uuid.UUID, user: User = Depends(require_permissio
     if row is None: raise HTTPException(404, 'Valor no encontrado')
     row.is_active = False; db.commit(); return {'id': str(row.id), 'is_active': False}
 
+@app.put('/api/admin/institutional/values/reorder')
+def reorder_values(
+    body: ReorderIdsPayload,
+    user: User = Depends(require_permission('gestion.institutional.manage')),
+    db: Session = Depends(get_db),
+):
+    reorder_by_ids(
+        db,
+        InstitutionalValue,
+        body.ids,
+        scope=select(InstitutionalValue).where(InstitutionalValue.id.in_(body.ids)),
+        order_attr='sort_order',
+    )
+    return {'ok': True}
+
 def organizational_unit_response(row: OrganizationalUnit) -> dict:
     return {
         'id': str(row.id),
@@ -530,6 +546,21 @@ def toggle_category(category_id: uuid.UUID, action: str, user: User = Depends(re
     row = db.get(GacetaCategory, category_id)
     if row is None: raise HTTPException(404, 'Categoría no encontrada')
     row.is_active = action == 'activate'; db.commit(); return category_response(row)
+
+@app.put('/api/admin/gaceta/categories/reorder')
+def reorder_gaceta_categories(
+    body: ReorderIdsPayload,
+    user: User = Depends(require_permission('gestion.gaceta.manage')),
+    db: Session = Depends(get_db),
+):
+    reorder_by_ids(
+        db,
+        GacetaCategory,
+        body.ids,
+        scope=select(GacetaCategory).where(GacetaCategory.id.in_(body.ids)),
+        order_attr='sort_order',
+    )
+    return {'ok': True}
 
 def emitter_response(row: GacetaDocument) -> dict | None:
     if row.emitter_unit is not None:

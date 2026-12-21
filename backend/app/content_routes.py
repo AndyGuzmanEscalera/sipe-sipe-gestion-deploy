@@ -10,7 +10,7 @@ from datetime import date, datetime, timezone
 from typing import Any
 
 from fastapi import Depends, HTTPException, Query, Request
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, model_validator
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
@@ -19,6 +19,7 @@ from app.common.schemas import paginate
 from app.core.database import get_db
 from app.dates import subtract_one_calendar_month
 from app.media_helpers import media_response
+from app.display_order import EditorialReorderPayload, ReorderIdsPayload, reorder_by_ids
 from app.safe_url import normalize_https_url
 from app.youtube import normalize_youtube_url, youtube_embed_url
 from app.models import (
@@ -111,6 +112,12 @@ class EventPayload(BaseModel):
     featured: bool = False
     is_published: bool = False
 
+    @model_validator(mode='after')
+    def end_not_before_start(self) -> 'EventPayload':
+        if self.ends_at is not None and self.ends_at < self.starts_at:
+            raise ValueError('La fecha de fin debe ser igual o posterior al inicio.')
+        return self
+
 
 class NoticePayload(BaseModel):
     title: str = Field(min_length=1, max_length=500)
@@ -121,6 +128,12 @@ class NoticePayload(BaseModel):
     video_url: str | None = None
     start_date: date
     end_date: date | None = None
+
+    @model_validator(mode='after')
+    def end_not_before_start(self) -> 'NoticePayload':
+        if self.end_date is not None and self.end_date < self.start_date:
+            raise ValueError('La fecha de fin debe ser igual o posterior al inicio.')
+        return self
     priority: int = 0
     is_published: bool = False
 
@@ -1238,6 +1251,106 @@ def register_content_routes(app) -> None:
             raise HTTPException(404, 'Acción no encontrada')
         db.commit()
         return link_response(row)
+
+    @app.put('/api/admin/gallery/reorder')
+    def admin_gallery_reorder(
+        body: ReorderIdsPayload,
+        user: User = Depends(require_permission('gestion.gallery.manage')),
+        db: Session = Depends(get_db),
+    ):
+        reorder_by_ids(
+            db,
+            GalleryItem,
+            body.ids,
+            scope=select(GalleryItem).where(GalleryItem.deleted_at.is_(None), GalleryItem.id.in_(body.ids)),
+        )
+        return {'ok': True}
+
+    @app.put('/api/admin/procedures/reorder')
+    def admin_procedures_reorder(
+        body: ReorderIdsPayload,
+        user: User = Depends(require_permission('gestion.procedures.manage')),
+        db: Session = Depends(get_db),
+    ):
+        reorder_by_ids(
+            db,
+            MunicipalProcedure,
+            body.ids,
+            scope=select(MunicipalProcedure).where(
+                MunicipalProcedure.deleted_at.is_(None), MunicipalProcedure.id.in_(body.ids)
+            ),
+        )
+        return {'ok': True}
+
+    @app.put('/api/admin/tourism/reorder')
+    def admin_tourism_reorder(
+        body: ReorderIdsPayload,
+        user: User = Depends(require_permission('gestion.tourism.manage')),
+        db: Session = Depends(get_db),
+    ):
+        reorder_by_ids(
+            db,
+            TourismSpot,
+            body.ids,
+            scope=select(TourismSpot).where(TourismSpot.deleted_at.is_(None), TourismSpot.id.in_(body.ids)),
+        )
+        return {'ok': True}
+
+    @app.put('/api/admin/transparency/reorder')
+    def admin_transparency_reorder(
+        body: ReorderIdsPayload,
+        user: User = Depends(require_permission('gestion.transparency.manage')),
+        db: Session = Depends(get_db),
+    ):
+        reorder_by_ids(
+            db,
+            TransparencyItem,
+            body.ids,
+            scope=select(TransparencyItem).where(
+                TransparencyItem.deleted_at.is_(None), TransparencyItem.id.in_(body.ids)
+            ),
+        )
+        return {'ok': True}
+
+    @app.put('/api/admin/site-stats/reorder')
+    def admin_site_stats_reorder(
+        body: ReorderIdsPayload,
+        user: User = Depends(require_permission('gestion.stats.manage')),
+        db: Session = Depends(get_db),
+    ):
+        reorder_by_ids(db, SiteStat, body.ids, scope=select(SiteStat).where(SiteStat.id.in_(body.ids)))
+        return {'ok': True}
+
+    @app.put('/api/admin/council/members/reorder')
+    def admin_council_members_reorder(
+        body: ReorderIdsPayload,
+        user: User = Depends(require_permission('gestion.council.manage')),
+        db: Session = Depends(get_db),
+    ):
+        reorder_by_ids(
+            db,
+            CouncilMember,
+            body.ids,
+            scope=select(CouncilMember).where(CouncilMember.deleted_at.is_(None), CouncilMember.id.in_(body.ids)),
+        )
+        return {'ok': True}
+
+    @app.put('/api/admin/editorial-links/reorder')
+    def admin_editorial_links_reorder(
+        body: EditorialReorderPayload,
+        user: User = Depends(require_permission('gestion.links.manage')),
+        db: Session = Depends(get_db),
+    ):
+        scope = (
+            select(EditorialLink)
+            .where(
+                EditorialLink.deleted_at.is_(None),
+                EditorialLink.section == body.section,
+                EditorialLink.id.in_(body.ids),
+            )
+        )
+        reorder_by_ids(db, EditorialLink, body.ids, scope=scope)
+        return {'ok': True}
 
     # ---------- Contacto ----------
 
