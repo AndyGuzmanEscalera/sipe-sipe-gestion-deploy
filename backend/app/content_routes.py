@@ -19,6 +19,7 @@ from app.common.schemas import paginate
 from app.core.database import get_db
 from app.dates import subtract_one_calendar_month
 from app.media_helpers import media_response
+from app.youtube import normalize_youtube_url, youtube_embed_url
 from app.models import (
     ContactMessage,
     CouncilMember,
@@ -57,6 +58,22 @@ def _notice_active(notice: PublicNotice, today: date) -> bool:
     return notice.start_date <= today
 
 
+def _clean_video_url(value: str | None) -> str | None:
+    if value is None or not str(value).strip():
+        return None
+    try:
+        return normalize_youtube_url(str(value))
+    except ValueError as exc:
+        raise HTTPException(422, 'URL de YouTube no válida') from exc
+
+
+def _editorial_fields(body: BaseModel, *, exclude: set[str] | None = None) -> dict[str, Any]:
+    data = body.model_dump(exclude=exclude or set())
+    if 'video_url' in data:
+        data['video_url'] = _clean_video_url(data.get('video_url'))
+    return data
+
+
 def _parse_json_list(raw: str) -> list:
     try:
         data = json.loads(raw or '[]')
@@ -76,6 +93,7 @@ class NewsPayload(BaseModel):
     category: str | None = None
     author: str | None = None
     cover_media_id: uuid.UUID | None = None
+    video_url: str | None = None
     published_at: date
     featured: bool = False
     is_published: bool = False
@@ -88,6 +106,7 @@ class EventPayload(BaseModel):
     starts_at: datetime
     ends_at: datetime | None = None
     media_id: uuid.UUID | None = None
+    video_url: str | None = None
     featured: bool = False
     is_published: bool = False
 
@@ -97,6 +116,8 @@ class NoticePayload(BaseModel):
     tag: str = 'Aviso'
     description: str = ''
     link_url: str = ''
+    cover_media_id: uuid.UUID | None = None
+    video_url: str | None = None
     start_date: date
     end_date: date | None = None
     priority: int = 0
@@ -109,6 +130,7 @@ class GalleryPayload(BaseModel):
     caption: str = ''
     credit: str = ''
     display_order: int = 0
+    video_url: str | None = None
     is_published: bool = False
 
 
@@ -120,6 +142,8 @@ class ProcedurePayload(BaseModel):
     hours_label: str = ''
     unit_name: str = ''
     duration_days: int | None = None
+    media_id: uuid.UUID | None = None
+    video_url: str | None = None
     links_json: str = '[]'
     documents_json: str = '[]'
     display_order: int = 0
@@ -134,6 +158,7 @@ class TourismPayload(BaseModel):
     distance_km: str | None = None
     extra_info: str = ''
     media_id: uuid.UUID | None = None
+    video_url: str | None = None
     display_order: int = 0
     is_published: bool = False
 
@@ -145,6 +170,7 @@ class TransparencyPayload(BaseModel):
     media_id: uuid.UUID | None = None
     item_type: str = 'link'
     icon: str = 'document'
+    video_url: str | None = None
     display_order: int = 0
     is_published: bool = False
 
@@ -156,6 +182,7 @@ class CouncilMemberPayload(BaseModel):
     commission: str = ''
     description: str = ''
     photo_media_id: uuid.UUID | None = None
+    video_url: str | None = None
     display_order: int = 0
     is_active: bool = True
     is_published: bool = False
@@ -207,6 +234,8 @@ def news_response(row: NewsArticle) -> dict[str, Any]:
         'category': row.category,
         'author': row.author,
         'cover': media_response(row.cover),
+        'video_url': row.video_url,
+        'video_embed_url': youtube_embed_url(row.video_url),
         'published_at': row.published_at.isoformat(),
         'featured': row.featured,
         'is_published': row.is_published,
@@ -222,6 +251,8 @@ def event_response(row: MunicipalEvent) -> dict[str, Any]:
         'starts_at': row.starts_at.isoformat(),
         'ends_at': row.ends_at.isoformat() if row.ends_at else None,
         'media': media_response(row.media),
+        'video_url': row.video_url,
+        'video_embed_url': youtube_embed_url(row.video_url),
         'featured': row.featured,
         'is_published': row.is_published,
     }
@@ -234,6 +265,9 @@ def notice_response(row: PublicNotice) -> dict[str, Any]:
         'tag': row.tag,
         'description': row.description,
         'link_url': row.link_url,
+        'cover': media_response(row.cover),
+        'video_url': row.video_url,
+        'video_embed_url': youtube_embed_url(row.video_url),
         'start_date': row.start_date.isoformat(),
         'end_date': row.end_date.isoformat() if row.end_date else None,
         'priority': row.priority,
@@ -248,6 +282,8 @@ def gallery_response(row: GalleryItem) -> dict[str, Any]:
         'caption': row.caption,
         'credit': row.credit,
         'display_order': row.display_order,
+        'video_url': row.video_url,
+        'video_embed_url': youtube_embed_url(row.video_url),
         'is_published': row.is_published,
         'media': media_response(row.media),
     }
@@ -263,6 +299,9 @@ def procedure_response(row: MunicipalProcedure) -> dict[str, Any]:
         'hours_label': row.hours_label,
         'unit_name': row.unit_name,
         'duration_days': row.duration_days,
+        'media': media_response(row.media),
+        'video_url': row.video_url,
+        'video_embed_url': youtube_embed_url(row.video_url),
         'links': _parse_json_list(row.links_json),
         'documents': _parse_json_list(row.documents_json),
         'display_order': row.display_order,
@@ -280,6 +319,8 @@ def tourism_response(row: TourismSpot) -> dict[str, Any]:
         'distance_km': row.distance_km,
         'extra_info': row.extra_info,
         'media': media_response(row.media),
+        'video_url': row.video_url,
+        'video_embed_url': youtube_embed_url(row.video_url),
         'display_order': row.display_order,
         'is_published': row.is_published,
     }
@@ -294,6 +335,8 @@ def transparency_response(row: TransparencyItem) -> dict[str, Any]:
         'item_type': row.item_type,
         'icon': row.icon,
         'display_order': row.display_order,
+        'video_url': row.video_url,
+        'video_embed_url': youtube_embed_url(row.video_url),
         'is_published': row.is_published,
         'media': media_response(row.media),
     }
@@ -308,6 +351,8 @@ def council_member_response(row: CouncilMember) -> dict[str, Any]:
         'commission': row.commission,
         'description': row.description,
         'photo': media_response(row.photo),
+        'video_url': row.video_url,
+        'video_embed_url': youtube_embed_url(row.video_url),
         'display_order': row.display_order,
         'is_active': row.is_active,
         'is_published': row.is_published,
@@ -411,7 +456,7 @@ def register_content_routes(app) -> None:
         db: Session = Depends(get_db),
     ):
         slug = _ensure_unique_slug(db, NewsArticle, slugify(body.slug or body.title))
-        row = NewsArticle(**body.model_dump(exclude={'slug'}), slug=slug)
+        row = NewsArticle(**_editorial_fields(body, exclude={'slug'}), slug=slug)
         db.add(row)
         db.commit()
         db.refresh(row)
@@ -429,7 +474,7 @@ def register_content_routes(app) -> None:
             raise HTTPException(404, 'Noticia no encontrada')
         slug = slugify(body.slug or body.title)
         row.slug = _ensure_unique_slug(db, NewsArticle, slug, row.id)
-        for key, value in body.model_dump(exclude={'slug'}).items():
+        for key, value in _editorial_fields(body, exclude={'slug'}).items():
             setattr(row, key, value)
         db.commit()
         db.refresh(row)
@@ -449,6 +494,10 @@ def register_content_routes(app) -> None:
             row.is_published = True
         elif action == 'unpublish':
             row.is_published = False
+        elif action == 'feature':
+            row.featured = True
+        elif action == 'unfeature':
+            row.featured = False
         elif action == 'delete':
             row.deleted_at = datetime.now(timezone.utc)
         else:
@@ -500,7 +549,7 @@ def register_content_routes(app) -> None:
         user: User = Depends(require_permission('gestion.events.manage')),
         db: Session = Depends(get_db),
     ):
-        row = MunicipalEvent(**body.model_dump())
+        row = MunicipalEvent(**_editorial_fields(body))
         db.add(row)
         db.commit()
         db.refresh(row)
@@ -516,7 +565,7 @@ def register_content_routes(app) -> None:
         row = db.get(MunicipalEvent, item_id)
         if row is None or row.deleted_at:
             raise HTTPException(404, 'Evento no encontrado')
-        for key, value in body.model_dump().items():
+        for key, value in _editorial_fields(body).items():
             setattr(row, key, value)
         db.commit()
         db.refresh(row)
@@ -550,6 +599,7 @@ def register_content_routes(app) -> None:
         today = _utc_today()
         rows = db.scalars(
             select(PublicNotice)
+            .options(selectinload(PublicNotice.cover))
             .where(PublicNotice.deleted_at.is_(None), PublicNotice.is_published.is_(True))
             .order_by(PublicNotice.priority.desc(), PublicNotice.start_date.desc())
         ).all()
@@ -569,7 +619,7 @@ def register_content_routes(app) -> None:
         user: User = Depends(require_permission('gestion.notices.manage')),
         db: Session = Depends(get_db),
     ):
-        row = PublicNotice(**body.model_dump())
+        row = PublicNotice(**_editorial_fields(body))
         db.add(row)
         db.commit()
         db.refresh(row)
@@ -585,7 +635,7 @@ def register_content_routes(app) -> None:
         row = db.get(PublicNotice, item_id)
         if row is None or row.deleted_at:
             raise HTTPException(404, 'Aviso no encontrado')
-        for key, value in body.model_dump().items():
+        for key, value in _editorial_fields(body).items():
             setattr(row, key, value)
         db.commit()
         db.refresh(row)
@@ -641,7 +691,7 @@ def register_content_routes(app) -> None:
         user: User = Depends(require_permission('gestion.gallery.manage')),
         db: Session = Depends(get_db),
     ):
-        row = GalleryItem(**body.model_dump())
+        row = GalleryItem(**_editorial_fields(body))
         db.add(row)
         db.commit()
         db.refresh(row)
@@ -657,7 +707,7 @@ def register_content_routes(app) -> None:
         row = db.get(GalleryItem, item_id)
         if row is None or row.deleted_at:
             raise HTTPException(404, 'Elemento no encontrado')
-        for key, value in body.model_dump().items():
+        for key, value in _editorial_fields(body).items():
             setattr(row, key, value)
         db.commit()
         db.refresh(row)
@@ -712,7 +762,7 @@ def register_content_routes(app) -> None:
         user: User = Depends(require_permission('gestion.procedures.manage')),
         db: Session = Depends(get_db),
     ):
-        row = MunicipalProcedure(**body.model_dump())
+        row = MunicipalProcedure(**_editorial_fields(body))
         db.add(row)
         db.commit()
         db.refresh(row)
@@ -728,7 +778,7 @@ def register_content_routes(app) -> None:
         row = db.get(MunicipalProcedure, item_id)
         if row is None or row.deleted_at:
             raise HTTPException(404, 'Trámite no encontrado')
-        for key, value in body.model_dump().items():
+        for key, value in _editorial_fields(body).items():
             setattr(row, key, value)
         db.commit()
         db.refresh(row)
@@ -784,7 +834,7 @@ def register_content_routes(app) -> None:
         db: Session = Depends(get_db),
     ):
         slug = _ensure_unique_slug(db, TourismSpot, slugify(body.slug or body.name))
-        row = TourismSpot(**body.model_dump(exclude={'slug'}), slug=slug)
+        row = TourismSpot(**_editorial_fields(body, exclude={'slug'}), slug=slug)
         db.add(row)
         db.commit()
         db.refresh(row)
@@ -801,7 +851,7 @@ def register_content_routes(app) -> None:
         if row is None or row.deleted_at:
             raise HTTPException(404, 'Lugar no encontrado')
         row.slug = _ensure_unique_slug(db, TourismSpot, slugify(body.slug or body.name), row.id)
-        for key, value in body.model_dump(exclude={'slug'}).items():
+        for key, value in _editorial_fields(body, exclude={'slug'}).items():
             setattr(row, key, value)
         db.commit()
         db.refresh(row)
@@ -856,7 +906,7 @@ def register_content_routes(app) -> None:
         user: User = Depends(require_permission('gestion.transparency.manage')),
         db: Session = Depends(get_db),
     ):
-        row = TransparencyItem(**body.model_dump())
+        row = TransparencyItem(**_editorial_fields(body))
         db.add(row)
         db.commit()
         db.refresh(row)
@@ -872,7 +922,7 @@ def register_content_routes(app) -> None:
         row = db.get(TransparencyItem, item_id)
         if row is None or row.deleted_at:
             raise HTTPException(404, 'Elemento no encontrado')
-        for key, value in body.model_dump().items():
+        for key, value in _editorial_fields(body).items():
             setattr(row, key, value)
         db.commit()
         db.refresh(row)
@@ -972,7 +1022,7 @@ def register_content_routes(app) -> None:
         user: User = Depends(require_permission('gestion.council.manage')),
         db: Session = Depends(get_db),
     ):
-        row = CouncilMember(**body.model_dump())
+        row = CouncilMember(**_editorial_fields(body))
         db.add(row)
         db.commit()
         db.refresh(row)
@@ -988,7 +1038,7 @@ def register_content_routes(app) -> None:
         row = db.get(CouncilMember, item_id)
         if row is None or row.deleted_at:
             raise HTTPException(404, 'Concejal no encontrado')
-        for key, value in body.model_dump().items():
+        for key, value in _editorial_fields(body).items():
             setattr(row, key, value)
         db.commit()
         db.refresh(row)

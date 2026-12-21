@@ -199,6 +199,7 @@ class NewsArticle(Base):
     category: Mapped[str | None] = mapped_column(String(120))
     author: Mapped[str | None] = mapped_column(String(200))
     cover_media_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey('media.id'))
+    video_url: Mapped[str | None] = mapped_column(String(500))
     published_at: Mapped[date] = mapped_column(Date)
     featured: Mapped[bool] = mapped_column(Boolean, default=False)
     is_published: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -217,6 +218,7 @@ class MunicipalEvent(Base):
     starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     media_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey('media.id'))
+    video_url: Mapped[str | None] = mapped_column(String(500))
     featured: Mapped[bool] = mapped_column(Boolean, default=False)
     is_published: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
@@ -232,6 +234,8 @@ class PublicNotice(Base):
     tag: Mapped[str] = mapped_column(String(80), default='Aviso')
     description: Mapped[str] = mapped_column(Text, default='')
     link_url: Mapped[str] = mapped_column(String(500), default='')
+    cover_media_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey('media.id'))
+    video_url: Mapped[str | None] = mapped_column(String(500))
     start_date: Mapped[date] = mapped_column(Date)
     end_date: Mapped[date | None] = mapped_column(Date)
     priority: Mapped[int] = mapped_column(Integer, default=0)
@@ -239,6 +243,7 @@ class PublicNotice(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cover: Mapped[Media | None] = relationship(foreign_keys=[cover_media_id])
 
 
 class GalleryItem(Base):
@@ -249,6 +254,7 @@ class GalleryItem(Base):
     caption: Mapped[str] = mapped_column(Text, default='')
     credit: Mapped[str] = mapped_column(Text, default='')
     display_order: Mapped[int] = mapped_column(Integer, default=0)
+    video_url: Mapped[str | None] = mapped_column(String(500))
     is_published: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)
@@ -266,6 +272,8 @@ class MunicipalProcedure(Base):
     hours_label: Mapped[str] = mapped_column(String(200), default='')
     unit_name: Mapped[str] = mapped_column(String(200), default='')
     duration_days: Mapped[int | None] = mapped_column(Integer)
+    media_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey('media.id'))
+    video_url: Mapped[str | None] = mapped_column(String(500))
     links_json: Mapped[str] = mapped_column(Text, default='[]')
     documents_json: Mapped[str] = mapped_column(Text, default='[]')
     display_order: Mapped[int] = mapped_column(Integer, default=0)
@@ -273,6 +281,7 @@ class MunicipalProcedure(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    media: Mapped[Media | None] = relationship()
 
 
 class TourismSpot(Base):
@@ -286,6 +295,7 @@ class TourismSpot(Base):
     distance_km: Mapped[str | None] = mapped_column(String(40))
     extra_info: Mapped[str] = mapped_column(Text, default='')
     media_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey('media.id'))
+    video_url: Mapped[str | None] = mapped_column(String(500))
     display_order: Mapped[int] = mapped_column(Integer, default=0)
     is_published: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
@@ -303,6 +313,7 @@ class TransparencyItem(Base):
     media_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey('media.id'))
     item_type: Mapped[str] = mapped_column(String(80), default='link')
     icon: Mapped[str] = mapped_column(String(40), default='document')
+    video_url: Mapped[str | None] = mapped_column(String(500))
     display_order: Mapped[int] = mapped_column(Integer, default=0)
     is_published: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
@@ -320,6 +331,7 @@ class CouncilMember(Base):
     commission: Mapped[str] = mapped_column(String(200), default='')
     description: Mapped[str] = mapped_column(Text, default='')
     photo_media_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey('media.id'))
+    video_url: Mapped[str | None] = mapped_column(String(500))
     display_order: Mapped[int] = mapped_column(Integer, default=0)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     is_published: Mapped[bool] = mapped_column(Boolean, default=False)
